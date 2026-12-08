@@ -207,8 +207,22 @@ fun Confirm(title: String, text: String, yes: String, onYes: () -> Unit, onClose
 /** Tam genişlikte, kaydırılabilir form penceresi */
 @Composable
 fun Sheet(title: String, onClose: () -> Unit, bottom: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    // Pencerenin içinde sistem çubuklarının yüksekliği her telefonda doğru gelmiyor; ana ekrandan ölçüp kendimiz boşluk bırakıyoruz
+    val dens = androidx.compose.ui.platform.LocalDensity.current
+    val topPx = WindowInsets.statusBars.getTop(dens)
+    val navPx = maxOf(WindowInsets.navigationBars.getBottom(dens), WindowInsets.systemGestures.getBottom(dens) / 2)
     androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(C.Bg).safeDrawingPadding().imePadding()) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        LaunchedEffect(Unit) {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
+                w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+            }
+        }
+        val imePx = WindowInsets.ime.getBottom(dens)
+        val top = with(dens) { maxOf(topPx, WindowInsets.statusBars.getTop(dens)).toDp() }
+        val bottom = with(dens) { maxOf(navPx, imePx, WindowInsets.navigationBars.getBottom(dens)).toDp() }
+        Column(Modifier.fillMaxSize().background(C.Bg).padding(top = top, bottom = bottom)) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClose) { Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Kapat", tint = C.Ink) }
                 Text(title, style = T.h, modifier = Modifier.weight(1f))

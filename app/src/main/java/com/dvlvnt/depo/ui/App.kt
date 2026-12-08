@@ -35,7 +35,7 @@ fun App() {
     LaunchedEffect(vm.toast) { vm.toast?.let { Toast.makeText(c, it, Toast.LENGTH_SHORT).show(); vm.toast = null } }
 
     val main = vm.scr in listOf(Scr.Home, Scr.Products, Scr.Sales, Scr.Customers)
-    Column(Modifier.fillMaxSize().background(C.Bg).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().background(C.Bg).windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.navigationBars))) {
         Box(Modifier.weight(1f)) {
             when (val x = vm.scr) {
                 Scr.Home -> Home(vm)
