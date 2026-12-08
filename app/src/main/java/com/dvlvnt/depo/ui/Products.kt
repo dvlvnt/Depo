@@ -56,8 +56,10 @@ fun Products(vm: Vm) {
             if (list.isEmpty()) item { Empty(if (s.products.isEmpty()) "Henüz ürün yok. Sağ alttaki + ile ekle." else "Bu aramada ürün yok.") }
             items(list, key = { it.id }) { p ->
                 val st = stock[p.id] ?: (0 to 0)
-                CardBox(Modifier.padding(bottom = 8.dp), onClick = { vm.go(Scr.Product(p.id)) }, pad = 14.dp) {
+                CardBox(Modifier.padding(bottom = 8.dp), onClick = { vm.go(Scr.Product(p.id)) }, pad = 12.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        ProductImage(p, 56.dp)
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(p.title, style = T.bodyB, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(listOf(p.cat, p.color, p.code).filter { it.isNotBlank() }.joinToString(" · "), style = T.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -89,6 +91,8 @@ fun ProductScreen(vm: Vm, id: String) {
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
             item {
+                ProductImage(p, 0.dp, 20.dp, Modifier.fillMaxWidth().height(200.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(listOf(p.cat, p.color).filter { it.isNotBlank() }.joinToString(" · "), style = T.small)
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CardBox(Modifier.weight(1f)) { Text("Dükkân", style = T.small); Text("$shop", style = T.num.copy(color = if (shop <= 0) C.Red else C.Ink)) }
@@ -186,19 +190,44 @@ fun ProductSheet(vm: Vm, id: String?, barcode0: String, quick: Boolean = false, 
     var q0 by remember { mutableStateOf("") }
     var loc0 by remember { mutableStateOf(STORE) }
     var newCat by remember { mutableStateOf(false) }
+    var photo by remember { mutableStateOf(ex?.photo) }
+    val pidKey = remember { ex?.id ?: newId() }
+    val ctx = LocalContext.current
+    val camFile = remember { java.io.File(java.io.File(ctx.cacheDir, "out").apply { mkdirs() }, "kamera.jpg") }
+    val camUri = remember { androidx.core.content.FileProvider.getUriForFile(ctx, "com.dvlvnt.depo.files", camFile) }
+    val takePic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) Photos.save(ctx, camUri, pidKey)?.let { photo = it } ?: run { vm.toast = "Fotoğraf kaydedilemedi" }
+    }
+    val pickPic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) Photos.save(ctx, uri, pidKey)?.let { photo = it } ?: run { vm.toast = "Fotoğraf okunamadı" }
+    }
     val ok = (brand.isNotBlank() || model.isNotBlank()) && cat.isNotBlank()
 
     Sheet(if (ex == null) "Yeni ürün" else "Ürünü düzenle", onClose, bottom = {
         Btn("Kaydet", Modifier.weight(1f), Icons.Rounded.Check, enabled = ok) {
+            if (ex?.photo != null && ex.photo != photo) Photos.delete(ctx, ex.photo)
             val p = Product(
-                ex?.id ?: newId(), code.trim(), brand.trim(), model.trim(), cat.trim(), color.trim(), barcode.trim().ifBlank { vm.newBarcode() },
-                parseMoney(buy) ?: 0, parseMoney(sell) ?: 0, vat, min.toIntOrNull() ?: 1, serials, note.trim(), ex?.archived ?: false,
+                ex?.id ?: pidKey, code.trim(), brand.trim(), model.trim(), cat.trim(), color.trim(), barcode.trim().ifBlank { vm.newBarcode() },
+                parseMoney(buy) ?: 0, parseMoney(sell) ?: 0, vat, min.toIntOrNull() ?: 1, serials, note.trim(), ex?.archived ?: false, photo,
             )
             vm.saveProduct(p, q0.toIntOrNull() ?: 0, loc0)
             vm.toast = "Kaydedildi"; onClose()
             if (quick) vm.quickAdd(p.id) else if (ex == null) vm.go(Scr.Product(p.id))
         }
     }) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 14.dp)) {
+            ProductImage(Product("", "", brand, model, cat, photo = photo), 84.dp, 16.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("Fotoğraf çek", Modifier.fillMaxWidth(), Icons.Rounded.PhotoCamera, kind = 1) { takePic.launch(camUri) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn("Galeriden", Modifier.weight(1f), Icons.Rounded.Image, kind = 1) {
+                        pickPic.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+                    if (photo != null) Btn("Sil", Modifier, Icons.Rounded.Delete, kind = 2) { photo = null }
+                }
+            }
+        }
         Text("Kategori", style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
             vm.s.cats.forEach { c -> Chip(c, cat == c) { cat = c; newCat = false } }

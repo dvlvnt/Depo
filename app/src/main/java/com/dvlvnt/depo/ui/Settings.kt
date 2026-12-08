@@ -100,6 +100,12 @@ fun Settings(vm: Vm) {
                 }
                 Btn("Etiket bas", Modifier.weight(1f), Icons.Rounded.Print, kind = 1) { vm.dlg = Dlg.Labels(null) }
             }
+            Spacer(Modifier.height(8.dp))
+            Btn("Demo barkodları (15 ürün)", Modifier.fillMaxWidth(), Icons.Rounded.Science, kind = 1) {
+                runCatching { Barcode.labels(c, Demo.list.map { Barcode.Label(it, 1) }, true) }
+                    .onSuccess { openFile(c, it, "application/pdf") }.onFailure { vm.toast = "PDF oluşturulamadı" }
+            }
+            Text("Bu barkodları başka bir ekranda aç ya da yazdır, sonra Mal girişi'nden okut: ürünler tüm bilgileriyle eklenir.", style = T.small, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
 
             Section("Ürün listesini aktar")
             Text(

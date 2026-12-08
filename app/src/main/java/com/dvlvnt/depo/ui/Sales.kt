@@ -339,9 +339,11 @@ fun ProductPicker(vm: Vm, onPick: (Product) -> Unit, onClose: () -> Unit) {
             .sortedWith(compareBy({ it.cat }, { it.brand })).take(80).forEach { p ->
                 val st = stock[p.id] ?: (0 to 0)
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(C.Card).clickable { onPick(p) }.padding(12.dp),
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(C.Card).clickable { onPick(p) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    ProductImage(p, 44.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(p.title, style = T.bodyB, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(p.cat + " · " + tl(p.sell), style = T.small)

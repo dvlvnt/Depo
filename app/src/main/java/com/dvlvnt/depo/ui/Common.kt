@@ -14,9 +14,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -204,25 +203,34 @@ fun Confirm(title: String, text: String, yes: String, onYes: () -> Unit, onClose
     )
 }
 
-/** Tam genişlikte, kaydırılabilir form penceresi */
+/**
+ * Açılan pencereler ayrı bir sistem penceresinde değil, uygulamanın kendi ekranında (App'in en üstünde) çizilir.
+ * Böylece durum çubuğu, gezinme tuşları ve klavye boşlukları ana ekrandakiyle aynı ve doğru olur.
+ */
+object Portal {
+    class Entry(val key: Any, val content: State<@Composable () -> Unit>)
+    val items = mutableStateListOf<Entry>()
+}
+
+@Composable
+fun PortalHost() {
+    Portal.items.forEach { e ->
+        key(e.key) {
+            Box(
+                Modifier.fillMaxSize().background(C.Bg)
+                    .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            ) { e.content.value() }
+        }
+    }
+}
+
+/** Tam ekran, kaydırılabilir form */
 @Composable
 fun Sheet(title: String, onClose: () -> Unit, bottom: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    // Pencerenin içinde sistem çubuklarının yüksekliği her telefonda doğru gelmiyor; ana ekrandan ölçüp kendimiz boşluk bırakıyoruz
-    val dens = androidx.compose.ui.platform.LocalDensity.current
-    val topPx = WindowInsets.statusBars.getTop(dens)
-    val navPx = maxOf(WindowInsets.navigationBars.getBottom(dens), WindowInsets.systemGestures.getBottom(dens) / 2)
-    androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = androidx.compose.ui.platform.LocalView.current
-        LaunchedEffect(Unit) {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
-                w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
-            }
-        }
-        val imePx = WindowInsets.ime.getBottom(dens)
-        val top = with(dens) { maxOf(topPx, WindowInsets.statusBars.getTop(dens)).toDp() }
-        val padBottom = with(dens) { maxOf(navPx, imePx, WindowInsets.navigationBars.getBottom(dens)).toDp() }
-        Column(Modifier.fillMaxSize().background(C.Bg).padding(top = top, bottom = padBottom)) {
+    androidx.activity.compose.BackHandler(onBack = onClose)
+    val body = rememberUpdatedState<@Composable () -> Unit> {
+        Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClose) { Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Kapat", tint = C.Ink) }
                 Text(title, style = T.h, modifier = Modifier.weight(1f))
@@ -230,6 +238,12 @@ fun Sheet(title: String, onClose: () -> Unit, bottom: (@Composable RowScope.() -
             Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), content = content)
             if (bottom != null) Row(Modifier.fillMaxWidth().background(C.Card).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), content = bottom)
         }
+    }
+    val k = remember { Any() }
+    DisposableEffect(k) {
+        val e = Portal.Entry(k, body)
+        Portal.items.add(e)
+        onDispose { Portal.items.remove(e) }
     }
 }
 
@@ -255,4 +269,42 @@ fun matches(q: String, vararg f: String): Boolean {
     val words = norm(q).split(' ').filter { it.isNotBlank() }
     val hay = norm(f.joinToString(" "))
     return words.all { it in hay }
+}
+
+fun catIcon(cat: String): ImageVector = when (norm(cat)) {
+    "buzdolabi" -> Icons.Rounded.Kitchen
+    "camasir makinesi" -> Icons.Rounded.LocalLaundryService
+    "bulasik makinesi" -> Icons.Rounded.Countertops
+    "kurutma makinesi" -> Icons.Rounded.DryCleaning
+    "firin" -> Icons.Rounded.Microwave
+    "ocak" -> Icons.Rounded.LocalFireDepartment
+    "davlumbaz" -> Icons.Rounded.Air
+    "derin dondurucu" -> Icons.Rounded.AcUnit
+    "klima" -> Icons.Rounded.Thermostat
+    "televizyon" -> Icons.Rounded.Tv
+    "supurge" -> Icons.Rounded.CleaningServices
+    "kucuk ev aletleri" -> Icons.Rounded.Blender
+    else -> Icons.Rounded.Inventory2
+}
+
+private val TINTS = listOf(0xFF0F4C5C, 0xFF7A4E2D, 0xFF3D5A80, 0xFF6B4C8A, 0xFF2E7D4F, 0xFF9C4A3B, 0xFF5B6770)
+
+/** Ürün resmi: fotoğraf varsa o, yoksa kategoriye göre çizilmiş görsel */
+@Composable
+fun ProductImage(p: com.dvlvnt.depo.data.Product, size: Dp, corner: Dp = 12.dp, modifier: Modifier = Modifier) {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    val bmp = remember(p.photo) { p.photo?.let { com.dvlvnt.depo.data.Photos.load(c, it) } }
+    val shape = RoundedCornerShape(corner)
+    val box = if (size > 0.dp) modifier.size(size) else modifier
+    val iconSize = if (size > 0.dp) size * 0.5f else 84.dp
+    if (bmp != null) androidx.compose.foundation.Image(
+        bmp.asImageBitmap(), p.title, box.clip(shape),
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+    ) else {
+        val tint = Color(TINTS[kotlin.math.abs(norm(p.cat).hashCode()) % TINTS.size])
+        Box(
+            box.clip(shape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(tint.copy(alpha = 0.16f), tint.copy(alpha = 0.32f)))),
+            contentAlignment = Alignment.Center,
+        ) { Icon(catIcon(p.cat), null, tint = tint, modifier = Modifier.size(iconSize)) }
+    }
 }

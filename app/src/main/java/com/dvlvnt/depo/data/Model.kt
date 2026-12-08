@@ -30,6 +30,7 @@ data class Product(
     val serials: Boolean = true,      // seri numarası takip edilsin mi
     val note: String = "",
     val archived: Boolean = false,
+    val photo: String? = null,        // telefondaki fotoğraf dosyasının adı
 ) {
     val title get() = listOf(brand, model).filter { it.isNotBlank() }.joinToString(" ")
     val full get() = listOf(brand, model, color).filter { it.isNotBlank() }.joinToString(" ")

@@ -46,7 +46,16 @@ class Vm(app: Application) : AndroidViewModel(app) {
 
     private fun set(n: AppState) { s = n; Store.save(n) }
 
-    fun findCode(code: String) = s.products.firstOrNull { it.barcode == code } ?: s.products.firstOrNull { it.code.equals(code, true) }
+    /** Barkod ya da kodla ürün bulur. Demo barkodu okutulduysa ürünü tüm bilgileriyle ekler. */
+    fun findCode(code: String): Product? {
+        s.products.firstOrNull { it.barcode == code }?.let { return it }
+        s.products.firstOrNull { it.code.isNotBlank() && it.code.equals(code, true) }?.let { return it }
+        val d = Demo.find(code) ?: return null
+        val p = d.copy(id = newId())
+        saveProduct(p)
+        toast = "Demo ürün eklendi: ${p.title}"
+        return p
+    }
 
     /** Okutulan barkod: ürün varsa aç, yoksa yeni ürün formu */
     fun openCode(code: String) {

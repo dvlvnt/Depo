@@ -81,6 +81,7 @@ fun QuickIn(vm: Vm) {
                 val p = s.product(pid)
                 CardBox(Modifier.padding(bottom = 8.dp), pad = 12.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (p != null) { ProductImage(p, 44.dp); Spacer(Modifier.width(10.dp)) }
                         Column(Modifier.weight(1f)) {
                             Text(p?.title ?: "?", style = T.bodyB, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${locName(vm.quickLoc)}'da şu an ${s.stock(pid, vm.quickLoc)} → ${s.stock(pid, vm.quickLoc) + n}", style = T.small)
