@@ -57,7 +57,7 @@ fun Sales(vm: Vm) {
             items(list, key = { it.id }) { x -> SaleRow(vm, x) }
         }
         ExtendedFloatingActionButton(
-            { vm.go(Scr.NewSale) }, Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            onClick = { vm.go(Scr.NewSale) }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
             containerColor = C.Teal, contentColor = androidx.compose.ui.graphics.Color.White, shape = RoundedCornerShape(18.dp),
             icon = { Icon(Icons.Rounded.PointOfSale, null) }, text = { Text("Yeni satış", style = T.bodyB.copy(color = androidx.compose.ui.graphics.Color.White)) },
         )
