@@ -1,0 +1,171 @@
+package com.dvlvnt.depo.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.dvlvnt.depo.data.*
+
+@Composable
+fun Settings(vm: Vm) {
+    val c = LocalContext.current
+    var co by remember { mutableStateOf(vm.s.company) }
+    var next by remember { mutableStateOf(vm.s.company.next.toString()) }
+    var restore by remember { mutableStateOf<AppState?>(null) }
+    var imported by remember { mutableStateOf<List<Pair<Product, Pair<Int, Int>>>?>(null) }
+
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) runCatching {
+            c.contentResolver.openOutputStream(uri)!!.use { it.write(JSON.encodeToString(AppState.serializer(), vm.s).toByteArray()) }
+            vm.toast = "Yedek kaydedildi"
+        }.onFailure { vm.toast = "Yedek kaydedilemedi" }
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) runCatching {
+            val txt = c.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+            restore = JSON.decodeFromString(AppState.serializer(), txt)
+        }.onFailure { vm.toast = "Bu dosya bir Depo yedeği değil" }
+    }
+    val csv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) runCatching {
+            val txt = c.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+            imported = parseCsv(txt).also { if (it.isEmpty()) vm.toast = "Dosyada ürün bulunamadı" }.takeIf { it.isNotEmpty() }
+        }.onFailure { vm.toast = "Dosya okunamadı" }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Top("Ayarlar", vm)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Section("Firma bilgileri (faturada görünür)")
+            Field(co.title, { co = co.copy(title = it) }, "Firma unvanı")
+            Field(co.address, { co = co.copy(address = it) }, "Adres", lines = 2)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(co.district, { co = co.copy(district = it) }, "İlçe", Modifier.weight(1f))
+                Field(co.city, { co = co.copy(city = it) }, "İl", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(co.phone, { co = co.copy(phone = it) }, "Telefon", Modifier.weight(1f), phone = true)
+                Field(co.email, { co = co.copy(email = it) }, "E-posta", Modifier.weight(1f), caps = false)
+            }
+            Field(co.web, { co = co.copy(web = it) }, "Web sitesi", caps = false)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(co.taxOffice, { co = co.copy(taxOffice = it) }, "Vergi dairesi", Modifier.weight(1f))
+                Field(co.vkn, { co = co.copy(vkn = it.filter(Char::isDigit).take(11)) }, "VKN / TCKN", Modifier.weight(1f), number = true)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(co.mersis, { co = co.copy(mersis = it) }, "MERSİS no", Modifier.weight(1f), number = true)
+                Field(co.tradeReg, { co = co.copy(tradeReg = it) }, "Ticaret sicil no", Modifier.weight(1f), number = true)
+            }
+            Field(co.iban, { co = co.copy(iban = it.uppercase()) }, "IBAN (isteğe bağlı)", caps = false)
+
+            Section("Fatura")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(co.prefix, { co = co.copy(prefix = it.uppercase().filter(Char::isLetterOrDigit).take(3)) }, "Seri (3 harf)", Modifier.weight(1f), caps = false)
+                Field(next, { next = it.filter(Char::isDigit) }, "Sıradaki numara", Modifier.weight(1f), number = true)
+            }
+            Text("Sıradaki belge no: " + vm.nextNo(co.copy(next = next.toLongOrNull() ?: 1)), style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+            Text("Fatura türü", style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+                listOf("EARSIVFATURA" to "e-Arşiv", "TEMELFATURA" to "e-Fatura temel", "TICARIFATURA" to "e-Fatura ticari").forEach { (k, l) -> Chip(l, co.scenario == k) { co = co.copy(scenario = k) } }
+            }
+            Field(co.footer, { co = co.copy(footer = it) }, "Fatura alt notu", lines = 2)
+            Text(
+                "Depo'nun hazırladığı PDF, müşteriye verilecek satış belgesidir. Resmî e-Arşiv/e-Fatura numarasını entegratörün verir. " +
+                    "Satış ekranındaki XML düğmesi, entegratörünün \"XML ile fatura yükle\" özelliği varsa faturayı yeniden yazmadan aktarmana yarar. Seriyi entegratördeki seriyle aynı yaparsan numaralar karışmaz.",
+                style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
+            )
+            Btn("Kaydet", Modifier.fillMaxWidth(), Icons.Rounded.Check) {
+                vm.saveCompany(co.copy(next = next.toLongOrNull()?.coerceAtLeast(1) ?: 1)); vm.toast = "Kaydedildi"
+            }
+
+            Section("Ürün listesini aktar")
+            Text(
+                "Excel'de şu başlıklarla bir tablo hazırla ve \"CSV (noktalı virgülle ayrılmış)\" olarak kaydet:\n" +
+                    "Kategori; Marka; Model; Renk; Kod; Barkod; Alış; Satış; KDV; Dükkan; Depo\n" +
+                    "Sadece Marka ya da Model zorunlu, diğerleri boş kalabilir. Aynı kod ya da barkodla ürün varsa güncellenir.",
+                style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
+            )
+            Btn("CSV dosyası seç", Modifier.fillMaxWidth(), Icons.Rounded.UploadFile, kind = 1) { csv.launch(arrayOf("text/*", "application/vnd.ms-excel", "*/*")) }
+
+            Section("Yedek")
+            Text(
+                "Tüm bilgiler sadece bu telefonda durur. Telefon kaybolur ya da bozulursa her şey gider. " +
+                    "Haftada bir \"Yedek al\" deyip dosyayı Google Drive'a ya da kendine e-postayla gönder. " +
+                    "Uygulama ayrıca her gün telefonun içine otomatik bir kopya alır (son 30 gün).",
+                style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("Yedek al", Modifier.weight(1f), Icons.Rounded.Backup) { export.launch("depo-yedek-${today()}.json") }
+                Btn("Yedekten yükle", Modifier.weight(1f), Icons.Rounded.Restore, kind = 1) { import.launch(arrayOf("application/json", "*/*")) }
+            }
+            Text(
+                "${vm.s.products.size} ürün · ${vm.s.customers.size} müşteri · ${vm.s.sales.size} satış · ${vm.s.moves.size} hareket",
+                style = T.small, modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 30.dp),
+            )
+        }
+    }
+
+    restore?.let { n ->
+        Confirm(
+            "Yedek yüklensin mi?",
+            "Yedekte ${n.products.size} ürün, ${n.customers.size} müşteri, ${n.sales.size} satış var. Telefondaki mevcut bilgilerin yerine geçecek.",
+            "Yükle", { vm.restore(n); co = n.company; next = n.company.next.toString(); vm.toast = "Yedek yüklendi" }, { restore = null },
+        )
+    }
+    imported?.let { list ->
+        val news = list.count { (p, _) -> vm.s.products.none { o -> (p.code.isNotBlank() && o.code == p.code) || (p.barcode.isNotBlank() && o.barcode == p.barcode) } }
+        Confirm(
+            "${list.size} ürün bulundu", "$news tanesi yeni, ${list.size - news} tanesi güncellenecek. Yeni ürünlerin Dükkan/Depo sütunlarındaki adetler stok olarak girilir.",
+            "Aktar", { vm.importProducts(list); vm.toast = "Ürünler aktarıldı" }, { imported = null },
+        )
+    }
+}
+
+/** Excel CSV: ; , ya da sekme ayraçlı, başlık satırına göre sütunları bulur */
+fun parseCsv(raw: String): List<Pair<Product, Pair<Int, Int>>> {
+    val txt = raw.removePrefix("﻿")
+    val lines = txt.lines().filter { it.isNotBlank() }
+    if (lines.size < 2) return emptyList()
+    val sep = listOf(';', '\t', ',').maxBy { ch -> lines[0].count { it == ch } }
+    fun split(l: String): List<String> {
+        val out = ArrayList<String>(); val sb = StringBuilder(); var q = false; var i = 0
+        while (i < l.length) {
+            val ch = l[i]
+            when {
+                q && ch == '"' && i + 1 < l.length && l[i + 1] == '"' -> { sb.append('"'); i++ }
+                ch == '"' -> q = !q
+                !q && ch == sep -> { out += sb.toString().trim(); sb.clear() }
+                else -> sb.append(ch)
+            }
+            i++
+        }
+        out += sb.toString().trim()
+        return out
+    }
+    val head = split(lines[0]).map { norm(it) }
+    fun col(vararg names: String) = head.indexOfFirst { h -> names.any { h.startsWith(it) } }
+    val iCat = col("kategori", "cins", "grup"); val iBrand = col("marka"); val iModel = col("model", "urun", "ad")
+    val iColor = col("renk", "ozellik"); val iCode = col("kod", "stok kod"); val iBar = col("barkod")
+    val iBuy = col("alis", "maliyet"); val iSell = col("satis", "fiyat"); val iVat = col("kdv")
+    val iShop = col("dukkan", "magaza"); val iStore = col("depo")
+    if (iBrand < 0 && iModel < 0) return emptyList()
+    return lines.drop(1).mapNotNull { l ->
+        val f = split(l)
+        fun g(i: Int) = if (i in f.indices) f[i] else ""
+        val brand = g(iBrand); val model = g(iModel)
+        if (brand.isBlank() && model.isBlank()) return@mapNotNull null
+        Product(
+            newId(), g(iCode), brand, model, g(iCat).ifBlank { "Diğer" }, g(iColor), g(iBar),
+            parseMoney(g(iBuy)) ?: 0, parseMoney(g(iSell)) ?: 0, g(iVat).filter(Char::isDigit).toIntOrNull() ?: 20,
+        ) to ((g(iShop).filter(Char::isDigit).toIntOrNull() ?: 0) to (g(iStore).filter(Char::isDigit).toIntOrNull() ?: 0))
+    }
+}

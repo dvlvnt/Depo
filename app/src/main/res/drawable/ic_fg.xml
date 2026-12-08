@@ -1,0 +1,6 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- buzdolabı / dolap gövdesi -->
+    <path android:fillColor="#FFFFFF" android:pathData="M40,28h28a4,4 0,0 1,4 4v44a4,4 0,0 1,-4 4h-28a4,4 0,0 1,-4 -4v-44a4,4 0,0 1,4 -4z"/>
+    <path android:fillColor="#0F4C5C" android:pathData="M36,48h36v2.5h-36z"/>
+    <path android:fillColor="#E9A23B" android:pathData="M63,35h3v8h-3zM63,55h3v12h-3z"/>
+</vector>
