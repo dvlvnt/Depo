@@ -221,8 +221,8 @@ fun Sheet(title: String, onClose: () -> Unit, bottom: (@Composable RowScope.() -
         }
         val imePx = WindowInsets.ime.getBottom(dens)
         val top = with(dens) { maxOf(topPx, WindowInsets.statusBars.getTop(dens)).toDp() }
-        val bottom = with(dens) { maxOf(navPx, imePx, WindowInsets.navigationBars.getBottom(dens)).toDp() }
-        Column(Modifier.fillMaxSize().background(C.Bg).padding(top = top, bottom = bottom)) {
+        val padBottom = with(dens) { maxOf(navPx, imePx, WindowInsets.navigationBars.getBottom(dens)).toDp() }
+        Column(Modifier.fillMaxSize().background(C.Bg).padding(top = top, bottom = padBottom)) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClose) { Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Kapat", tint = C.Ink) }
                 Text(title, style = T.h, modifier = Modifier.weight(1f))
