@@ -48,6 +48,7 @@ fun App() {
                 Scr.NewSale -> NewSale(vm)
                 Scr.Reports -> Reports(vm)
                 Scr.Settings -> Settings(vm)
+                Scr.QuickIn -> QuickIn(vm)
             }
         }
         if (main) Row(Modifier.fillMaxWidth().background(C.Card).padding(vertical = 6.dp)) {
@@ -59,7 +60,8 @@ fun App() {
     }
 
     when (val d = vm.dlg) {
-        is Dlg.EditProduct -> ProductSheet(vm, d.id, d.barcode) { vm.dlg = null }
+        is Dlg.EditProduct -> ProductSheet(vm, d.id, d.barcode, d.quick) { vm.dlg = null }
+        is Dlg.Labels -> LabelSheet(vm, d.pids) { vm.dlg = null }
         is Dlg.Stock -> StockSheet(vm, d.kind, d.pid) { vm.dlg = null }
         is Dlg.EditCustomer -> CustomerSheet(vm, d.id) { vm.dlg = null }
         null -> {}
@@ -113,7 +115,7 @@ fun Home(vm: Vm) {
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Btn("Yeni satış", Modifier.weight(1f).height(56.dp), Icons.Rounded.PointOfSale) { vm.go(Scr.NewSale) }
-                Btn("Mal girişi", Modifier.weight(1f).height(56.dp), Icons.Rounded.AddBox, kind = 1) { vm.dlg = Dlg.Stock("in", null) }
+                Btn("Mal girişi", Modifier.weight(1f).height(56.dp), Icons.Rounded.AddBox, kind = 1) { vm.go(Scr.QuickIn) }
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

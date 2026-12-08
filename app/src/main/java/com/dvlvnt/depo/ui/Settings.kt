@@ -87,6 +87,20 @@ fun Settings(vm: Vm) {
                 vm.saveCompany(co.copy(next = next.toLongOrNull()?.coerceAtLeast(1) ?: 1)); vm.toast = "Kaydedildi"
             }
 
+            Section("Barkod ve etiket")
+            Text(
+                "Barkodu olmayan ürünlere uygulama \"2\" ile başlayan mağaza içi barkod verir (üretici barkodlarıyla karışmaz). " +
+                    "Etiketler A4 kâğıda 3×8 = 24 adet basılır (70×37 mm hazır etiket kâğıdına uygun).",
+                style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
+            )
+            val missing = vm.s.products.count { it.barcode.isBlank() && !it.archived }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn(if (missing > 0) "$missing ürüne barkod ver" else "Hepsinin barkodu var", Modifier.weight(1f), Icons.Rounded.QrCode2, enabled = missing > 0) {
+                    vm.toast = "${vm.assignBarcodes()} ürüne barkod verildi"
+                }
+                Btn("Etiket bas", Modifier.weight(1f), Icons.Rounded.Print, kind = 1) { vm.dlg = Dlg.Labels(null) }
+            }
+
             Section("Ürün listesini aktar")
             Text(
                 "Excel'de şu başlıklarla bir tablo hazırla ve \"CSV (noktalı virgülle ayrılmış)\" olarak kaydet:\n" +

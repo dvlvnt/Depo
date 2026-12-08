@@ -20,10 +20,12 @@ sealed interface Scr {
     data object NewSale : Scr
     data object Reports : Scr
     data object Settings : Scr
+    data object QuickIn : Scr
 }
 
 sealed interface Dlg {
-    data class EditProduct(val id: String?, val barcode: String = "") : Dlg
+    data class EditProduct(val id: String?, val barcode: String = "", val quick: Boolean = false) : Dlg
+    data class Labels(val pids: List<String>?) : Dlg
     data class Stock(val kind: String, val pid: String?) : Dlg   // in, transfer, fix
     data class EditCustomer(val id: String?) : Dlg
 }
@@ -50,6 +52,34 @@ class Vm(app: Application) : AndroidViewModel(app) {
     fun openCode(code: String) {
         val p = findCode(code)
         if (p != null) go(Scr.Product(p.id)) else { toast = "Bu barkodla ürün yok, yeni ürün olarak ekle"; dlg = Dlg.EditProduct(null, code) }
+    }
+
+    // ---------- hızlı mal girişi ----------
+    var quick by mutableStateOf<List<Pair<String, Int>>>(emptyList())
+    var quickLoc by mutableStateOf(STORE)
+    fun quickAdd(pid: String, n: Int = 1) {
+        val i = quick.indexOfFirst { it.first == pid }
+        quick = if (i < 0) listOf(pid to n) + quick else quick.mapIndexed { k, x -> if (k == i) x.first to (x.second + n).coerceAtLeast(0) else x }
+    }
+    fun quickSave(note: String) {
+        val now = System.currentTimeMillis()
+        val mv = quick.filter { it.second > 0 }.map { (pid, n) -> Move(newId(), pid, "in", n, to = quickLoc, ts = now, note = note, cost = s.product(pid)?.buy) }
+        set(s.copy(moves = s.moves + mv))
+        toast = "${mv.sumOf { it.qty }} adet girildi"
+        quick = emptyList()
+    }
+
+    fun newBarcode() = Barcode.next(s.products.map { it.barcode })
+
+    /** Barkodu olmayan tüm ürünlere mağaza içi barkod verir */
+    fun assignBarcodes(): Int {
+        val used = s.products.map { it.barcode }.toMutableList()
+        var n = 0
+        val ps = s.products.map { p ->
+            if (p.barcode.isNotBlank()) p else { n++; val b = Barcode.next(used); used += b; p.copy(barcode = b) }
+        }
+        if (n > 0) set(s.copy(products = ps))
+        return n
     }
 
     // ---------- ürün ----------

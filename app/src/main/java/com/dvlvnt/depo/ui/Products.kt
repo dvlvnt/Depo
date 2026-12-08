@@ -100,9 +100,15 @@ fun ProductScreen(vm: Vm, id: String) {
                     Btn("Transfer", Modifier.weight(1f), Icons.Rounded.SwapHoriz, kind = 1) { vm.dlg = Dlg.Stock("transfer", id) }
                     Btn("Sayım", Modifier.weight(1f), Icons.Rounded.Checklist, kind = 1) { vm.dlg = Dlg.Stock("fix", id) }
                 }
-                Btn("Satışa ekle", Modifier.fillMaxWidth().padding(top = 8.dp), Icons.Rounded.PointOfSale) {
-                    vm.draft = vm.draft.copy(items = vm.draft.items + newItem(s, p))
-                    vm.go(Scr.NewSale)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn("Satışa ekle", Modifier.weight(1f), Icons.Rounded.PointOfSale) {
+                        vm.draft = vm.draft.copy(items = vm.draft.items + newItem(s, p))
+                        vm.go(Scr.NewSale)
+                    }
+                    Btn("Etiket", Modifier.weight(0.7f), Icons.Rounded.QrCode2, kind = 1) {
+                        if (p.barcode.isBlank()) vm.saveProduct(p.copy(barcode = vm.newBarcode()))
+                        vm.dlg = Dlg.Labels(listOf(id))
+                    }
                 }
                 Section("Bilgiler")
                 CardBox {
@@ -163,7 +169,7 @@ fun newItem(s: AppState, p: Product): SaleItem {
 // ------------------------------------------------------------------
 
 @Composable
-fun ProductSheet(vm: Vm, id: String?, barcode0: String, onClose: () -> Unit) {
+fun ProductSheet(vm: Vm, id: String?, barcode0: String, quick: Boolean = false, onClose: () -> Unit) {
     val ex = id?.let { vm.s.product(it) }
     var brand by remember { mutableStateOf(ex?.brand ?: "") }
     var model by remember { mutableStateOf(ex?.model ?: "") }
@@ -185,12 +191,12 @@ fun ProductSheet(vm: Vm, id: String?, barcode0: String, onClose: () -> Unit) {
     Sheet(if (ex == null) "Yeni ürün" else "Ürünü düzenle", onClose, bottom = {
         Btn("Kaydet", Modifier.weight(1f), Icons.Rounded.Check, enabled = ok) {
             val p = Product(
-                ex?.id ?: newId(), code.trim(), brand.trim(), model.trim(), cat.trim(), color.trim(), barcode.trim(),
+                ex?.id ?: newId(), code.trim(), brand.trim(), model.trim(), cat.trim(), color.trim(), barcode.trim().ifBlank { vm.newBarcode() },
                 parseMoney(buy) ?: 0, parseMoney(sell) ?: 0, vat, min.toIntOrNull() ?: 1, serials, note.trim(), ex?.archived ?: false,
             )
             vm.saveProduct(p, q0.toIntOrNull() ?: 0, loc0)
             vm.toast = "Kaydedildi"; onClose()
-            if (ex == null) vm.go(Scr.Product(p.id))
+            if (quick) vm.quickAdd(p.id) else if (ex == null) vm.go(Scr.Product(p.id))
         }
     }) {
         Text("Kategori", style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
@@ -207,7 +213,12 @@ fun ProductSheet(vm: Vm, id: String?, barcode0: String, onClose: () -> Unit) {
             Field(color, { color = it }, "Renk / özellik", Modifier.weight(1f))
             Field(code, { code = it }, "Ürün kodu", Modifier.weight(1f), caps = false)
         }
-        Field(barcode, { barcode = it }, "Barkod", caps = false, trailing = { ScanButton { barcode = it } })
+        Field(barcode, { barcode = it }, "Barkod (boş bırakırsan uygulama oluşturur)", caps = false, trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (barcode.isBlank()) TextButton({ barcode = vm.newBarcode() }) { Text("Oluştur", style = T.bodyB.copy(color = C.Teal)) }
+                ScanButton { barcode = it }
+            }
+        })
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Field(buy, { buy = it }, "Alış fiyatı", Modifier.weight(1f), number = true, suffix = "TL")
             Field(sell, { sell = it }, "Satış fiyatı", Modifier.weight(1f), number = true, suffix = "TL")
@@ -226,7 +237,7 @@ fun ProductSheet(vm: Vm, id: String?, barcode0: String, onClose: () -> Unit) {
             Switch(serials, { serials = it }, colors = SwitchDefaults.colors(checkedTrackColor = C.Teal))
         }
         Field(note, { note = it }, "Not", lines = 2)
-        if (ex == null) {
+        if (ex == null && !quick) {
             Section("Elimdeki stok")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                 LOCS.forEach { l -> Chip(locName(l), loc0 == l) { loc0 = l } }
