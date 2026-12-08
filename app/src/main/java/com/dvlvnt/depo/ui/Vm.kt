@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.dvlvnt.depo.data.*
 import java.util.UUID
+import kotlinx.coroutines.launch
 
 sealed interface Scr {
     data object Home : Scr
@@ -166,12 +167,15 @@ class Vm(app: Application) : AndroidViewModel(app) {
     fun saveCompany(c: Company) = set(s.copy(company = c))
 
     fun restore(n: AppState) = set(n)
-    fun importProducts(list: List<Pair<Product, Pair<Int, Int>>>) {
+    fun importProducts(list: List<Imp>) {
         val now = System.currentTimeMillis()
         var n = s
-        list.forEach { (p, q) ->
+        val photos = ArrayList<Pair<String, String>>()   // ürün id → resim adresi
+        list.forEach { imp ->
+            val p = imp.p; val q = imp.shop to imp.store
             val old = n.products.firstOrNull { o -> (p.code.isNotBlank() && o.code == p.code) || (p.barcode.isNotBlank() && o.barcode == p.barcode) }
-            val pp = if (old != null) p.copy(id = old.id) else p
+            val pp = if (old != null) p.copy(id = old.id, photo = old.photo) else p
+            if (imp.img != null) photos += pp.id to imp.img
             n = n.copy(products = if (old != null) n.products.map { if (it.id == old.id) pp else it } else n.products + pp)
             if (pp.cat.isNotBlank() && pp.cat !in n.cats) n = n.copy(cats = n.cats + pp.cat)
             if (old == null) {
@@ -180,6 +184,35 @@ class Vm(app: Application) : AndroidViewModel(app) {
             }
         }
         set(n)
+        toast = "${list.size} ürün aktarıldı" + if (photos.isNotEmpty()) ", resimler iniyor…" else ""
+        if (photos.isNotEmpty()) downloadPhotos(photos)
+    }
+
+    var downloading by mutableStateOf(0)
+
+    /** Resimleri sırayla indirir, her biri inince ürüne bağlar */
+    private fun downloadPhotos(list: List<Pair<String, String>>) {
+        val app = getApplication<Application>()
+        downloading = list.size
+        kotlinx.coroutines.MainScope().launch {
+            var ok = 0
+            for ((pid, url) in list) {
+                val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    run {
+                        runCatching {
+                            val tmp = java.io.File(app.cacheDir, "indir.img")
+                            val con = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                            con.connectTimeout = 10000; con.readTimeout = 20000; con.instanceFollowRedirects = true
+                            con.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
+                            Photos.save(app, android.net.Uri.fromFile(tmp), pid)
+                        }.getOrNull()
+                    }
+                }
+                if (name != null) { ok++; s.product(pid)?.let { p -> if (p.photo != name) set(s.copy(products = s.products.map { if (it.id == pid) it.copy(photo = name) else it })) } }
+                downloading--
+            }
+            toast = if (ok == list.size) "Resimler indirildi" else "$ok/${list.size} resim indirildi (internet bağlantısını kontrol et)"
+        }
     }
 }
 

@@ -21,7 +21,7 @@ fun Settings(vm: Vm) {
     var co by remember { mutableStateOf(vm.s.company) }
     var next by remember { mutableStateOf(vm.s.company.next.toString()) }
     var restore by remember { mutableStateOf<AppState?>(null) }
-    var imported by remember { mutableStateOf<List<Pair<Product, Pair<Int, Int>>>?>(null) }
+    var imported by remember { mutableStateOf<List<Imp>?>(null) }
 
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) runCatching {
@@ -110,8 +110,8 @@ fun Settings(vm: Vm) {
             Section("Ürün listesini aktar")
             Text(
                 "Excel'de şu başlıklarla bir tablo hazırla ve \"CSV (noktalı virgülle ayrılmış)\" olarak kaydet:\n" +
-                    "Kategori; Marka; Model; Renk; Kod; Barkod; Alış; Satış; KDV; Dükkan; Depo\n" +
-                    "Sadece Marka ya da Model zorunlu, diğerleri boş kalabilir. Aynı kod ya da barkodla ürün varsa güncellenir.",
+                    "Kategori; Marka; Model; Renk; Kod; Barkod; Alış; Satış; KDV; Min; Dükkan; Depo; Not; Resim\n" +
+                    "Sadece Marka ya da Model zorunlu, diğerleri boş kalabilir. Resim sütununa resmin internet adresi yazılır. Aynı kod ya da barkodla ürün varsa güncellenir.",
                 style = T.small, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
             )
             Btn("CSV dosyası seç", Modifier.fillMaxWidth(), Icons.Rounded.UploadFile, kind = 1) { csv.launch(arrayOf("text/*", "application/vnd.ms-excel", "*/*")) }
@@ -142,16 +142,19 @@ fun Settings(vm: Vm) {
         )
     }
     imported?.let { list ->
-        val news = list.count { (p, _) -> vm.s.products.none { o -> (p.code.isNotBlank() && o.code == p.code) || (p.barcode.isNotBlank() && o.barcode == p.barcode) } }
+        val news = list.count { (p) -> vm.s.products.none { o -> (p.code.isNotBlank() && o.code == p.code) || (p.barcode.isNotBlank() && o.barcode == p.barcode) } }
         Confirm(
-            "${list.size} ürün bulundu", "$news tanesi yeni, ${list.size - news} tanesi güncellenecek. Yeni ürünlerin Dükkan/Depo sütunlarındaki adetler stok olarak girilir.",
-            "Aktar", { vm.importProducts(list); vm.toast = "Ürünler aktarıldı" }, { imported = null },
+            "${list.size} ürün bulundu", "$news tanesi yeni, ${list.size - news} tanesi güncellenecek. Yeni ürünlerin Dükkan/Depo sütunlarındaki adetler stok olarak girilir." +
+                (if (list.any { it.img != null }) " ${list.count { it.img != null }} ürünün resmi internetten indirilecek." else ""),
+            "Aktar", { vm.importProducts(list) }, { imported = null },
         )
     }
 }
 
+data class Imp(val p: Product, val shop: Int, val store: Int, val img: String?)
+
 /** Excel CSV: ; , ya da sekme ayraçlı, başlık satırına göre sütunları bulur */
-fun parseCsv(raw: String): List<Pair<Product, Pair<Int, Int>>> {
+fun parseCsv(raw: String): List<Imp> {
     val txt = raw.removePrefix("﻿")
     val lines = txt.lines().filter { it.isNotBlank() }
     if (lines.size < 2) return emptyList()
@@ -177,15 +180,21 @@ fun parseCsv(raw: String): List<Pair<Product, Pair<Int, Int>>> {
     val iColor = col("renk", "ozellik"); val iCode = col("kod", "stok kod"); val iBar = col("barkod")
     val iBuy = col("alis", "maliyet"); val iSell = col("satis", "fiyat"); val iVat = col("kdv")
     val iShop = col("dukkan", "magaza"); val iStore = col("depo")
+    val iMin = col("min", "uyari", "kritik"); val iNote = col("not", "aciklama", "ozellikler"); val iImg = col("resim", "foto", "gorsel", "image")
     if (iBrand < 0 && iModel < 0) return emptyList()
     return lines.drop(1).mapNotNull { l ->
         val f = split(l)
         fun g(i: Int) = if (i in f.indices) f[i] else ""
         val brand = g(iBrand); val model = g(iModel)
         if (brand.isBlank() && model.isBlank()) return@mapNotNull null
-        Product(
-            newId(), g(iCode), brand, model, g(iCat).ifBlank { "Diğer" }, g(iColor), g(iBar),
-            parseMoney(g(iBuy)) ?: 0, parseMoney(g(iSell)) ?: 0, g(iVat).filter(Char::isDigit).toIntOrNull() ?: 20,
-        ) to ((g(iShop).filter(Char::isDigit).toIntOrNull() ?: 0) to (g(iStore).filter(Char::isDigit).toIntOrNull() ?: 0))
+        Imp(
+            Product(
+                newId(), g(iCode), brand, model, g(iCat).ifBlank { "Diğer" }, g(iColor), g(iBar),
+                parseMoney(g(iBuy)) ?: 0, parseMoney(g(iSell)) ?: 0, g(iVat).filter(Char::isDigit).toIntOrNull() ?: 20,
+                min = g(iMin).filter(Char::isDigit).toIntOrNull() ?: 1, note = g(iNote),
+            ),
+            g(iShop).filter(Char::isDigit).toIntOrNull() ?: 0, g(iStore).filter(Char::isDigit).toIntOrNull() ?: 0,
+            g(iImg).takeIf { it.startsWith("http", true) },
+        )
     }
 }
