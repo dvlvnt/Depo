@@ -15,17 +15,30 @@ object Invoice {
     private fun dec(v: Double, d: Int = 2) = String.format(TR, "%,.${d}f", v)
     private fun unitTxt(v: Double): String = dec(v, 4).trimEnd('0').let { if (it.endsWith(',')) it + "00" else if (it.substringAfter(',').length < 2) it + "0" else it }
 
+    /** e-Arşiv karekodu (GİB'in fatura üzerindeki karekod içeriğine benzer JSON) */
+    private fun qrText(co: Company, s: Sale, t: Totals): String {
+        fun a(k: Long) = String.format(Locale.US, "%.2f", k / 100.0)
+        val sb = StringBuilder("{")
+        sb.append("\"vkntckn\":\"${co.vkn}\",\"avkntckn\":\"${s.cust.taxNo.ifBlank { "11111111111" }}\",")
+        sb.append("\"senaryo\":\"${co.scenario}\",\"tip\":\"SATIS\",\"tarih\":\"${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(s.ts)}\",")
+        sb.append("\"no\":\"${s.no}\",\"ettn\":\"${s.ettn}\",\"parabirimi\":\"TRY\",\"malhizmettoplam\":\"${a(t.baseGross)}\",")
+        t.vat.forEach { (r, v) -> sb.append("\"kdvmatrah($r)\":\"${a(s.items.filter { it.vat == r }.sumOf { it.line().base })}\",\"hesaplanankdv($r)\":\"${a(v)}\",") }
+        sb.append("\"vergidahil\":\"${a(t.total)}\",\"odenecek\":\"${a(t.total)}\"}")
+        return sb.toString()
+    }
+
     fun pdf(c: Context, co: Company, s: Sale): File {
         val doc = PdfDocument()
-        val W = 595f; val H = 842f; val M = 36f
+        val W = 595f; val H = 842f; val M = 40f
         val reg = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         val bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         fun p(size: Float, b: Boolean = false, color: Int = Color.BLACK, align: Paint.Align = Paint.Align.LEFT) =
             Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; typeface = if (b) bold else reg; this.color = color; textAlign = align }
-        val line = Paint().apply { color = Color.rgb(170, 170, 170); strokeWidth = 0.6f }
-        val gray = Color.rgb(90, 90, 90)
+        val gridC = Color.rgb(40, 40, 40)
+        val grid = Paint().apply { color = gridC; strokeWidth = 0.7f; style = Paint.Style.STROKE }
+        val thick = Paint().apply { color = Color.BLACK; strokeWidth = 2.2f }
+        val headTxt = Color.rgb(70, 70, 70)
 
-        /** Metni genişliğe göre satırlara böler */
         fun wrap(t: String, paint: Paint, w: Float): List<String> {
             val out = ArrayList<String>()
             t.split('\n').forEach { para ->
@@ -33,7 +46,9 @@ object Invoice {
                 para.split(' ').forEach { word ->
                     val tryS = if (cur.isEmpty()) word else "$cur $word"
                     if (paint.measureText(tryS) <= w) cur = tryS
-                    else { if (cur.isNotEmpty()) out += cur; cur = word
+                    else {
+                        if (cur.isNotEmpty()) out += cur
+                        cur = word
                         while (paint.measureText(cur) > w && cur.length > 1) {
                             var k = cur.length; while (k > 1 && paint.measureText(cur.take(k)) > w) k--
                             out += cur.take(k); cur = cur.drop(k)
@@ -48,115 +63,205 @@ object Invoice {
         val t = s.totals()
         val date = SimpleDateFormat("dd-MM-yyyy", Locale.US).format(s.ts)
         val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(s.ts)
+        val title = when (co.scenario) { "EARSIVFATURA" -> "e-Arşiv Fatura"; else -> "e-Fatura" }
+        val logo = co.logo?.let { Photos.load(c, it) }
+        val qr = runCatching {
+            com.google.zxing.qrcode.QRCodeWriter().encode(qrText(co, s, t), com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, mapOf(com.google.zxing.EncodeHintType.MARGIN to 0, com.google.zxing.EncodeHintType.CHARACTER_SET to "UTF-8"))
+        }.getOrNull()
 
-        // sütunlar: sıra, kod, açıklama, miktar, birim fiyat, isk %, isk tutar, kdv %, kdv tutar, tutar
-        val cols = floatArrayOf(M, M + 22, M + 90, M + 250, M + 290, M + 352, M + 380, M + 420, M + 450, M + 495, W - M)
-        val heads = listOf("Sıra", "Ürün Kodu", "Mal Hizmet", "Miktar", "Birim Fiyat", "İsk.%", "İsk. Tutarı", "KDV%", "KDV Tutarı", "Tutar")
-        val f8 = p(7.6f); val f8b = p(7.4f, true)
+        // kalem tablosu sütunları
+        val widths = floatArrayOf(20f, 52f, 110f, 38f, 58f, 32f, 42f, 32f, 49f, 28f, 54f)
+        val heads = listOf("Sıra No", "Ürün Kodu", "Mal Hizmet", "Miktar", "Birim Fiyat", "İskonto Oranı", "İskonto Tutarı", "KDV Oranı", "KDV Tutarı", "Diğer Vergiler", "Mal Hizmet Tutarı")
+        val xs = FloatArray(widths.size + 1).also { it[0] = M; for (i in widths.indices) it[i + 1] = it[i] + widths[i] }
+        val cell = p(6.6f)
+        val headP = p(6.6f, true, headTxt, Paint.Align.CENTER)
 
         var page: PdfDocument.Page? = null
-        var cv: android.graphics.Canvas? = null
+        lateinit var cv: android.graphics.Canvas
         var y = 0f
         var pageNo = 0
 
-        fun header() {
+        /** Sol/sağ etiket–değer tablosu */
+        fun kvTable(x: Float, y0: Float, lw: Float, vw: Float, rows: List<Pair<String, String>>, size: Float, labelBold: Boolean): Float {
+            var yy = y0
+            val lp = p(size, labelBold); val vp = p(size)
+            rows.forEach { (k, v) ->
+                val kl = wrap(k, lp, lw - 4); val vl = wrap(v, vp, vw - 4)
+                val h = maxOf(kl.size, vl.size) * (size + 1.6f) + 3
+                cv.drawRect(x, yy, x + lw, yy + h, grid); cv.drawRect(x + lw, yy, x + lw + vw, yy + h, grid)
+                kl.forEachIndexed { i, l -> cv.drawText(l, x + 2, yy + size + 1 + i * (size + 1.6f), lp) }
+                vl.forEachIndexed { i, l -> cv.drawText(l, x + lw + 2, yy + size + 1 + i * (size + 1.6f), vp) }
+                yy += h
+            }
+            return yy
+        }
+
+        fun tableHead() {
+            val hl = heads.mapIndexed { i, h -> wrap(h, headP, widths[i] - 3) }
+            val h = hl.maxOf { it.size } * 8f + 6
+            for (i in widths.indices) {
+                cv.drawRect(xs[i], y, xs[i + 1], y + h, grid)
+                val top = y + (h - hl[i].size * 8f) / 2 + 6.2f
+                hl[i].forEachIndexed { k, l -> cv.drawText(l, (xs[i] + xs[i + 1]) / 2, top + k * 8f, headP) }
+            }
+            cv.drawRect(M, y, xs.last(), y + h, Paint().apply { color = Color.BLACK; strokeWidth = 1.4f; style = Paint.Style.STROKE })
+            y += h
+        }
+
+        fun newPage(first: Boolean) {
+            page?.let { doc.finishPage(it) }
             pageNo++
             page = doc.startPage(PdfDocument.PageInfo.Builder(W.toInt(), H.toInt(), pageNo).create())
-            val c0 = page!!.canvas; cv = c0
-            y = M + 4
-            // satıcı
-            var ly = y + 8
-            wrap(co.title.ifBlank { "FİRMA ÜNVANI (Ayarlar'dan girin)" }, p(10f, true), 260f).forEach { c0.drawText(it, M, ly, p(10f, true)); ly += 13 }
+            cv = page!!.canvas
+            // ---- üst: satıcı ----
+            cv.drawLine(M, 26f, M + 190, 26f, thick)
+            var ly = 40f
+            val sp = p(6.8f)
             listOfNotNull(
+                co.title.ifBlank { "FİRMA ÜNVANI (Ayarlar'dan girin)" },
                 co.address.takeIf { it.isNotBlank() },
-                listOf(co.district, co.city).filter { it.isNotBlank() }.joinToString(" / ").takeIf { it.isNotBlank() },
+                listOf(co.district, co.city).filter { it.isNotBlank() }.joinToString("/ ").takeIf { it.isNotBlank() },
                 co.phone.takeIf { it.isNotBlank() }?.let { "Tel: $it" },
                 co.web.takeIf { it.isNotBlank() }?.let { "Web Sitesi: $it" },
                 co.email.takeIf { it.isNotBlank() }?.let { "E-Posta: $it" },
                 co.taxOffice.takeIf { it.isNotBlank() }?.let { "Vergi Dairesi: $it" },
-                co.vkn.takeIf { it.isNotBlank() }?.let { "VKN: $it" },
-                co.tradeReg.takeIf { it.isNotBlank() }?.let { "Ticaret Sicil No: $it" },
-                co.mersis.takeIf { it.isNotBlank() }?.let { "MERSİS No: $it" },
-            ).forEach { l -> wrap(l, p(8f), 260f).forEach { c0.drawText(it, M, ly, p(8f)); ly += 10.5f } }
-            // başlık
-            val title = when (co.scenario) { "EARSIVFATURA" -> "e-Arşiv Fatura"; "TICARIFATURA", "TEMELFATURA" -> "e-Fatura"; else -> "Fatura" }
-            c0.drawText(title, W / 2 + 40, M + 20, p(13f, true, align = Paint.Align.CENTER))
-            if (s.cancelled) c0.drawText("İPTAL", W / 2 + 40, M + 38, p(13f, true, Color.rgb(190, 30, 30), Paint.Align.CENTER))
-            // sağ bilgi kutusu
-            val bx = W - M - 175f
-            var ry = M + 50
-            listOf(
-                "Özelleştirme No" to "TR1.2", "Senaryo" to co.scenario, "Fatura Tipi" to "SATIS", "Belge No" to s.no,
-                "Düzenleme Tarihi" to date, "Düzenleme Zamanı" to time, "Ödeme Şekli" to s.pay,
-            ).forEach { (k, v) ->
-                c0.drawText("$k:", bx, ry, p(8f, true)); c0.drawText(v, bx + 80, ry, p(8f)); ry += 11
+                co.tradeReg.takeIf { it.isNotBlank() }?.let { "TİCARETSİCİLNO: $it" },
+                co.mersis.takeIf { it.isNotBlank() }?.let { "MERSİSNO: $it" },
+                co.vkn.takeIf { it.isNotBlank() }?.let { (if (it.length == 11) "TCKN: " else "VKN: ") + it },
+            ).forEach { l -> wrap(l, sp, 188f).forEach { cv.drawText(it, M, ly, sp); ly += 9f } }
+            ly += 1
+            cv.drawLine(M, ly, M + 190, ly, thick)
+            // ---- orta: logo ve başlık ----
+            val cx = 296f
+            if (logo != null) {
+                val box = 64f
+                val sc = minOf(box / logo.width, box / logo.height)
+                val lw = logo.width * sc; val lh = logo.height * sc
+                cv.drawBitmap(logo, null, android.graphics.RectF(cx - lw / 2, 40f + (box - lh) / 2, cx + lw / 2, 40f + (box - lh) / 2 + lh), Paint(Paint.FILTER_BITMAP_FLAG))
             }
-            y = maxOf(ly, ry) + 10
-            c0.drawLine(M, y, W - M, y, line); y += 14
-            // alıcı
-            c0.drawText("SAYIN", M, y, p(8.5f, true)); y += 12
-            val cu = s.cust
-            wrap(cu.name.ifBlank { "Nihai Tüketici" }, p(9.5f, true), 300f).forEach { c0.drawText(it, M, y, p(9.5f, true)); y += 12 }
-            listOfNotNull(
-                cu.address.takeIf { it.isNotBlank() },
-                listOf(cu.district, cu.city).filter { it.isNotBlank() }.joinToString(" / ").takeIf { it.isNotBlank() },
-                cu.email.takeIf { it.isNotBlank() }?.let { "E-Posta: $it" },
-                cu.phone.takeIf { it.isNotBlank() }?.let { "Tel: $it" },
-                cu.taxOffice.takeIf { it.isNotBlank() }?.let { "Vergi Dairesi: $it" },
-                (if (cu.taxNo.length == 10) "VKN: " else "TCKN: ") + cu.taxNo.ifBlank { "11111111111" },
-            ).forEach { l -> wrap(l, p(8f), 300f).forEach { c0.drawText(it, M, y, p(8f)); y += 10.5f } }
-            y += 4
-            c0.drawText("ETTN: ${s.ettn}", M, y, p(7.5f, color = gray)); y += 12
-            // tablo başlığı
-            c0.drawLine(M, y, W - M, y, line); y += 10
-            heads.forEachIndexed { i, h ->
-                val right = i >= 3
-                c0.drawText(h, if (right) cols[i + 1] - 3 else cols[i] + 2, y, p(7f, true, align = if (right) Paint.Align.RIGHT else Paint.Align.LEFT))
+            cv.drawText(title, cx, 114f, p(9f, true, Color.rgb(60, 60, 60), Paint.Align.CENTER))
+            if (s.cancelled) cv.drawText("İPTAL", cx, 128f, p(11f, true, Color.rgb(190, 30, 30), Paint.Align.CENTER))
+            // ---- sağ üst: kısa tablo ve karekod ----
+            val topRows = listOfNotNull(
+                co.web.takeIf { it.isNotBlank() }?.let { "Web Adresi:" to it },
+                "Ödeme Şekli:" to s.pay,
+                "Ödeme Tarihi:" to SimpleDateFormat("yyyy-MM-dd", Locale.US).format(s.ts),
+                s.delivery?.let { "Teslim Tarihi:" to it },
+                if (s.install) "Kurulum:" to "Yapılacak" else null,
+            )
+            val ry1 = kvTable(338f, 10f, 42f, 74f, topRows, 6.2f, false)
+            qr?.let { m ->
+                val size = 86f; val qx = W - M - size + 4; val qy = 12f
+                val cellQ = size / m.width
+                val bp = Paint().apply { color = Color.BLACK }
+                for (yy in 0 until m.height) for (xx in 0 until m.width) if (m.get(xx, yy))
+                    cv.drawRect(qx + xx * cellQ, qy + yy * cellQ, qx + (xx + 1) * cellQ + 0.2f, qy + (yy + 1) * cellQ + 0.2f, bp)
             }
-            y += 5; c0.drawLine(M, y, W - M, y, line); y += 11
+            y = maxOf(ly, ry1, 112f) + 10
+
+            if (first) {
+                // ---- alıcı ----
+                val by0 = y
+                cv.drawLine(M, by0, M + 190, by0, thick)
+                var cy = by0 + 12
+                cv.drawText("SAYIN", M, cy, p(7f, true)); cy += 9
+                val cu = s.cust
+                listOfNotNull(
+                    cu.name.ifBlank { "Nihai Tüketici" },
+                    cu.address.takeIf { it.isNotBlank() },
+                    listOf(cu.district, cu.city).filter { it.isNotBlank() }.joinToString(" ").takeIf { it.isNotBlank() },
+                    "",
+                    "E-Posta: " + cu.email,
+                    "Tel: " + cu.phone,
+                    cu.taxOffice.takeIf { it.isNotBlank() }?.let { "Vergi Dairesi: $it" },
+                    (if (cu.taxNo.length == 10) "VKN: " else "TCKN: ") + cu.taxNo.ifBlank { "11111111111" },
+                ).forEach { l -> wrap(l, sp, 270f).forEach { cv.drawText(it, M, cy, sp); cy += 9f } }
+                cy += 1
+                cv.drawLine(M, cy, M + 190, cy, thick)
+                cy += 12
+                cv.drawText("ETTN:", M, cy, p(6.8f, true)); cv.drawText(s.ettn, M + 22, cy, p(6.8f))
+                // ---- sağ: belge bilgileri ----
+                val ry2 = kvTable(
+                    W - M - 140f, by0 + 6, 66f, 74f,
+                    listOf(
+                        "Özelleştirme No:" to "TR1.2", "Senaryo:" to co.scenario, "Fatura Tipi:" to "SATIS",
+                        "Belge No:" to s.no, "Düzenleme Tarihi:" to date, "Düzenleme Zamanı:" to time,
+                    ),
+                    6.6f, true,
+                )
+                y = maxOf(cy + 8, ry2 + 10)
+            }
+            tableHead()
         }
 
-        header()
+        newPage(true)
+        val rowP = p(6.6f, align = Paint.Align.RIGHT)
         s.items.forEachIndexed { i, it ->
             val l = it.line()
-            val desc = wrap(it.name + if (it.serials.isNotEmpty()) "\nSeri No: " + it.serials.joinToString(", ") else "", f8, cols[3] - cols[2] - 6)
-            val code = wrap(it.code, f8, cols[2] - cols[1] - 4)
-            val rows = maxOf(desc.size, code.size)
-            if (y + rows * 10 > H - 200) { doc.finishPage(page); header() }
-            val c0 = cv!!
-            c0.drawText("${i + 1}", cols[0] + 2, y, f8)
-            code.forEachIndexed { k, s1 -> c0.drawText(s1, cols[1] + 2, y + k * 10, f8) }
-            desc.forEachIndexed { k, s1 -> c0.drawText(s1, cols[2] + 2, y + k * 10, f8) }
-            val vals = listOf(
-                "${it.qty} Adet", unitTxt(l.unitBase) + " TL", "%" + dec(it.disc, 0), money((l.disc / (1 + it.vat / 100.0)).toLong()) + " TL",
-                "%" + dec(it.vat.toDouble()), money(l.vatAmt) + " TL", money(l.base) + " TL",
+            val discBase = (l.disc / (1 + it.vat / 100.0)).toLong()
+            val texts = listOf(
+                "${i + 1}", it.code,
+                it.name + if (it.serials.isNotEmpty()) "\nSeri No: " + it.serials.joinToString(", ") else "",
+                "${it.qty} Adet", unitTxt(l.unitBase) + " TL", "%" + dec(it.disc, 0), money(discBase) + " TL",
+                "%" + dec(it.vat.toDouble()), money(l.vatAmt) + " TL", "", money(l.base) + " TL",
             )
-            vals.forEachIndexed { k, v -> c0.drawText(v, cols[k + 4] - 3, y, p(7.6f, align = Paint.Align.RIGHT)) }
-            y += rows * 10 + 4
-            c0.drawLine(M, y - 7, W - M, y - 7, line.apply { alpha = 90 }); line.alpha = 255
+            val lines = texts.mapIndexed { k, tx -> wrap(tx, cell, widths[k] - 4) }
+            val h = lines.maxOf { it.size } * 8.2f + 5
+            if (y + h > H - 60) { newPage(false) }
+            for (k in widths.indices) {
+                cv.drawRect(xs[k], y, xs[k + 1], y + h, grid)
+                val right = k >= 3
+                lines[k].forEachIndexed { j, ln ->
+                    if (right) cv.drawText(ln, xs[k + 1] - 2, y + 8 + j * 8.2f, rowP) else cv.drawText(ln, xs[k] + 2, y + 8 + j * 8.2f, cell)
+                }
+            }
+            y += h
         }
+        cv.drawRect(M, y - 0.1f, xs.last(), y, grid)
 
-        // toplamlar
-        val c0 = cv!!
-        y += 8
-        val lx = W - M - 70; val tx = W - M
-        fun tot(k: String, v: Long, b: Boolean = false) {
-            c0.drawText(k, lx - 8, y, p(8.5f, b, align = Paint.Align.RIGHT)); c0.drawText(money(v) + " TL", tx, y, p(8.5f, b, align = Paint.Align.RIGHT)); y += 13
+        // ---- toplamlar ----
+        val totRows = ArrayList<Pair<String, String>>()
+        totRows += "Mal Hizmet Toplam Tutarı" to money(t.baseGross) + " TL"
+        totRows += "Toplam İskonto" to money(t.disc) + " TL"
+        totRows += "KDV Matrahı" to money(t.base) + " TL"
+        t.vat.forEach { (r, v) -> totRows += "Hesaplanan KDV(%${dec(r.toDouble())})" to money(v) + " TL" }
+        totRows += "Vergiler Dahil Toplam Tutar" to money(t.total) + " TL"
+        totRows += "Ödenecek Tutar" to money(t.total) + " TL"
+        if (y + totRows.size * 11 + 200 > H - 20) newPage(false)
+        y += 12
+        val tx0 = W - M - 240f; val tlw = 180f
+        val lpb = p(6.8f, true, align = Paint.Align.RIGHT); val vpr = p(6.8f, align = Paint.Align.RIGHT)
+        totRows.forEach { (k, v) ->
+            cv.drawRect(tx0, y, tx0 + tlw, y + 11, grid); cv.drawRect(tx0 + tlw, y, W - M, y + 11, grid)
+            cv.drawText(k, tx0 + tlw - 2, y + 8, lpb); cv.drawText(v, W - M - 2, y + 8, vpr)
+            y += 11
         }
-        tot("Mal Hizmet Toplam Tutarı", t.baseGross)
-        tot("Toplam İskonto", t.disc)
-        tot("KDV Matrahı", t.base)
-        t.vat.forEach { (r, v) -> tot("Hesaplanan KDV(%${dec(r.toDouble())})", v) }
-        tot("Vergiler Dahil Toplam Tutar", t.total)
-        tot("Ödenecek Tutar", t.total, true)
+        cv.drawRect(tx0, y - totRows.size * 11, W - M, y, Paint().apply { color = Color.BLACK; strokeWidth = 1.4f; style = Paint.Style.STROKE })
 
+        // ---- not kutusu ----
         y += 14
-        c0.drawText("YALNIZ " + inWords(t.total), M, y, p(9f, true)); y += 14
-        co.footer.split('\n').filter { it.isNotBlank() }.forEach { c0.drawText(it, M, y, p(8.5f)); y += 11 }
-        if (co.iban.isNotBlank()) { c0.drawText("IBAN: ${co.iban}", M, y, p(8.5f)); y += 11 }
-        if (s.delivery != null) { c0.drawText("Teslimat: ${showDay(s.delivery)}" + if (s.install) " · Kurulum yapılacak" else "", M, y, p(8.5f)); y += 11 }
-        if (s.note.isNotBlank()) wrap("Not: " + s.note, p(8.5f), W - 2 * M).forEach { c0.drawText(it, M, y, p(8.5f)); y += 11 }
-        c0.drawText("Bu belge Depo uygulamasıyla hazırlanmıştır. Resmî e-fatura/e-Arşiv numarası entegratörünüzden alınır.", W / 2, H - 22, p(6.5f, color = gray, align = Paint.Align.CENTER))
+        val boxTop = y
+        val np = p(6.8f); val nb = p(7f, true)
+        var ny = boxTop + 12
+        val tx = M + 14
+        fun note(t2: String, pp: Paint = np, gap: Float = 9f) { wrap(t2, pp, W - 2 * M - 28).forEach { cv.drawText(it, tx, ny, pp); ny += gap } }
+        note("YALNIZ " + inWords(t.total))
+        co.footer.split('\n').filter { it.isNotBlank() }.forEach { note(it) }
+        note("Satış No : ${s.no}")
+        if (co.iban.isNotBlank()) note("IBAN: ${co.iban}")
+        if (s.delivery != null) note("Teslimat: ${s.delivery}" + if (s.install) " · Kurulum yapılacak" else "")
+        if (s.note.isNotBlank()) note("Not: " + s.note)
+        ny += 10
+        if (ny < H - 190) {
+            note("Mal İade Edilen :", nb, 18f)
+            listOf("Adı Soyadı:", "Adresi:", "İmzası:").forEach { cv.drawText(it, tx + 16, ny, np); ny += 18 }
+            note("İade Edilen Malın:", nb, 18f)
+            listOf("Cinsi:", "Miktarı:", "Birim Fiyat:", "Tutar:").forEach { cv.drawText(it, tx + 16, ny, np); ny += 18 }
+        }
+        val boxBottom = maxOf(ny + 6, H - 40)
+        val bx = Paint().apply { color = Color.BLACK; strokeWidth = 1.4f; style = Paint.Style.STROKE }
+        cv.drawLine(M, boxTop, W - M, boxTop, bx); cv.drawLine(M, boxTop, M, boxBottom, bx); cv.drawLine(W - M, boxTop, W - M, boxBottom, bx)
+        cv.drawText("Bu belge Depo uygulamasıyla hazırlanmıştır. Resmî e-Arşiv/e-Fatura kaydı entegratör üzerinden yapılır.", W / 2, H - 18, p(5.6f, color = Color.rgb(120, 120, 120), align = Paint.Align.CENTER))
         doc.finishPage(page)
 
         val dir = File(c.cacheDir, "out").apply { mkdirs() }

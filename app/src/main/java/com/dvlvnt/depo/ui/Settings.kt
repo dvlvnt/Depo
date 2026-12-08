@@ -13,6 +13,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import com.dvlvnt.depo.data.*
 
 @Composable
@@ -46,6 +50,21 @@ fun Settings(vm: Vm) {
         Top("Ayarlar", vm)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Section("Firma bilgileri (faturada görünür)")
+            val logoPick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+                if (uri != null) Photos.save(c, uri, "logo")?.let { n -> Photos.delete(c, co.logo); co = co.copy(logo = n); vm.saveCompany(co) } ?: run { vm.toast = "Logo okunamadı" }
+            }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+                val bmp = remember(co.logo) { co.logo?.let { Photos.load(c, it) } }
+                Box(Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(C.Card), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), "Logo", Modifier.size(64.dp))
+                    else Text("Logo", style = T.small)
+                }
+                Spacer(Modifier.width(12.dp))
+                Btn(if (co.logo == null) "Logo seç" else "Logoyu değiştir", Modifier.weight(1f), Icons.Rounded.Image, kind = 1) {
+                    logoPick.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+                if (co.logo != null) { Spacer(Modifier.width(8.dp)); Btn("Kaldır", icon = Icons.Rounded.Delete, kind = 2) { Photos.delete(c, co.logo); co = co.copy(logo = null); vm.saveCompany(co) } }
+            }
             Field(co.title, { co = co.copy(title = it) }, "Firma unvanı")
             Field(co.address, { co = co.copy(address = it) }, "Adres", lines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

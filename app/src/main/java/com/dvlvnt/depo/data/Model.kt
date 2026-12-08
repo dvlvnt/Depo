@@ -117,6 +117,7 @@ data class Company(
     val next: Long = 1,
     val scenario: String = "EARSIVFATURA",
     val footer: String = "İrsaliye yerine geçer.",
+    val logo: String? = null,         // telefondaki logo dosyasının adı
 )
 
 @Serializable

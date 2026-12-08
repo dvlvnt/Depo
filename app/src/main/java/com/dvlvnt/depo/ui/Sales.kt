@@ -279,7 +279,7 @@ fun NewSale(vm: Vm) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Ürün ekle", Modifier.weight(1f), Icons.Rounded.Add, kind = 1) { pick = true }
+                    Btn("Ürün seç", Modifier.weight(1f), Icons.Rounded.Add, kind = 1) { pick = true }
                     Btn("Barkod", Modifier.weight(1f), Icons.Rounded.QrCodeScanner, kind = 1) {
                         scan(c) { code ->
                             val p = vm.findCode(code)
@@ -324,24 +324,36 @@ fun NewSale(vm: Vm) {
         }
     }
 
-    if (pick) ProductPicker(vm, { p -> vm.draft = vm.draft.copy(items = vm.draft.items + newItem(vm.s, p)); pick = false }) { pick = false }
+    if (pick) ProductPicker(vm, { ps -> vm.draft = vm.draft.copy(items = vm.draft.items + ps.map { newItem(vm.s, it) }); pick = false }) { pick = false }
     if (custPick) CustomerPicker(vm, { cu -> upd { it.copy(cust = cu, saveCustomer = true) }; custOpen = true; custPick = false }) { custPick = false }
 }
 
 @Composable
-fun ProductPicker(vm: Vm, onPick: (Product) -> Unit, onClose: () -> Unit) {
+fun ProductPicker(vm: Vm, onPick: (List<Product>) -> Unit, onClose: () -> Unit) {
     var q by remember { mutableStateOf("") }
     val stock = remember(vm.s.moves) { vm.s.stockAll() }
-    Sheet("Ürün seç", onClose) {
-        SearchBox(q, { q = it }, "Marka, model, kod", onScan = { code -> vm.findCode(code)?.let(onPick) ?: run { q = code } })
+    val sel = remember { mutableStateListOf<String>() }
+    Sheet("Ürün seç", onClose, bottom = {
+        Btn(if (sel.isEmpty()) "Ürünlere dokunarak seç" else "${sel.size} ürünü ekle", Modifier.weight(1f), Icons.Rounded.Check, enabled = sel.isNotEmpty()) {
+            onPick(sel.mapNotNull { vm.s.product(it) })
+        }
+    }) {
+        SearchBox(q, { q = it }, "Marka, model, kod", onScan = { code -> vm.findCode(code)?.let { if (it.id !in sel) sel += it.id } ?: run { q = code } })
+        if (sel.isNotEmpty()) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${sel.size} seçili", style = T.bodyB.copy(color = C.Teal), modifier = Modifier.weight(1f))
+            TextButton({ sel.clear() }) { Text("Seçimi temizle", style = T.bodyB.copy(color = C.Red)) }
+        }
         Spacer(Modifier.height(8.dp))
         vm.s.products.filter { !it.archived && (q.isBlank() || matches(q, it.brand, it.model, it.code, it.barcode, it.cat, it.color)) }
-            .sortedWith(compareBy({ it.cat }, { it.brand })).take(80).forEach { p ->
+            .sortedWith(compareBy({ it.cat }, { it.brand })).take(120).forEach { p ->
                 val st = stock[p.id] ?: (0 to 0)
+                val on = p.id in sel
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(C.Card).clickable { onPick(p) }.padding(10.dp),
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(if (on) C.TealSoft else C.Card)
+                        .clickable { if (on) sel.remove(p.id) else sel.add(p.id) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Checkbox(on, { v -> if (v) sel.add(p.id) else sel.remove(p.id) }, colors = CheckboxDefaults.colors(checkedColor = C.Teal))
                     ProductImage(p, 44.dp)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {

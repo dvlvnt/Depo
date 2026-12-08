@@ -109,7 +109,7 @@ fun QuickIn(vm: Vm) {
             Btn("Kaydet", icon = Icons.Rounded.Check, enabled = total > 0) { ask = true }
         }
     }
-    if (pick) ProductPicker(vm, { p -> vm.quickAdd(p.id); pick = false }) { pick = false }
+    if (pick) ProductPicker(vm, { ps -> ps.forEach { vm.quickAdd(it.id) }; pick = false }) { pick = false }
     if (ask) Confirm(
         "Mal girişi kaydedilsin mi?", "${vm.quick.count { it.second > 0 }} çeşit, toplam $total adet ${locName(vm.quickLoc)}'ya eklenecek.",
         "Kaydet", { vm.quickSave(note.trim()); note = ""; vm.back() }, { ask = false },

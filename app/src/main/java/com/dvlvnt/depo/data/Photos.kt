@@ -33,8 +33,10 @@ object Photos {
         if (rot != 0) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot.toFloat()) }, true)
         val scale = 900f / maxOf(bmp.width, bmp.height)
         if (scale < 1f) bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
-        val name = "$pid-${System.currentTimeMillis()}.jpg"
-        file(c, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        // logo saydam olabilir: PNG olarak sakla
+        val png = pid == "logo"
+        val name = "$pid-${System.currentTimeMillis()}." + if (png) "png" else "jpg"
+        file(c, name).outputStream().use { bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (png) 100 else 85, it) }
         cache[name] = bmp
         name
     }.getOrNull()
